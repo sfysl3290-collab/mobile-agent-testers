@@ -191,8 +191,10 @@ class SandboxedRun(unittest.TestCase):
                                    input="yes\nyes\n", capture_output=True, text=True, timeout=300)
                 out = p.stdout + p.stderr
                 self.assertEqual(p.returncode, 0, out)
-                # regression: the final prompt names the branch it pushes to
-                self.assertIn("origin/main? Type 'yes'", out)
+                # regression: the final prompt names the branch it pushes to. Windows consoles do not echo
+                # Read-Host prompts into a redirected stdout, so there the static test covers the text.
+                if not WINDOWS:
+                    self.assertIn("origin/main? Type 'yes'", out)
                 # every gh call is bound to the confirmed repo, and no secret was written (all existed)
                 calls = slurp(os.path.join(stub, "calls.log"))
                 self.assertIn("secret list -R " + REPO, calls)

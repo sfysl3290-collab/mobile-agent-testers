@@ -1,5 +1,9 @@
 # Never commit the private key that decrypts results
 *_private.pem
+# Any other private key file must never be added by accident (only the public key is committed)
+*.pem
+!results_public.pem
+.mobile-agent-testers/
 *.key
 /runs/
 node_modules/

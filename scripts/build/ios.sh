@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds an iOS Simulator .app (arm64, unsigned) for any supported framework.
+# Builds an iOS Simulator .app (the runner's own CPU: arm64, or x86_64 on an Intel Mac; unsigned) for any supported framework.
 # Usage: bash scripts/build/ios.sh <app dir> <framework|auto>
 # Env (optional): BUILD_COMMAND + ARTIFACT (custom build or prebuilt .app), IOS_SCHEME,
 #   BUILD_ARGS / BUILD_ARGS_SECRET (extra arguments for the automatic build: scripts/build/args.sh)
@@ -12,8 +12,10 @@ echo "Framework: $FW"
 q() { "$@" >>"$LOG" 2>&1; }
 fail() { echo "::error::iOS build failed ($FW): see the encrypted build log"; exit 1; }
 npm_install() { [ -f package.json ] && { q npm ci || q npm install; }; return 0; }
-# xcodebuild for the Simulator, arm64 only (hosted Macs are Apple Silicon: twice
-# as fast, and no Swift compiler crash on x86_64 slices of some pods)
+# xcodebuild for the Simulator, one slice: the runner's own CPU, which is the CPU of the
+# simulator the app runs on (same runner type, MACOS_RUNNER). arm64 on the default Apple
+# Silicon Macs (twice as fast, and no Swift compiler crash on x86_64 slices of some pods).
+case "$(uname -m)" in x86_64) SIM_ARCH=x86_64 OTHER_ARCH=arm64 ;; *) SIM_ARCH=arm64 OTHER_ARCH=x86_64 ;; esac
 xcbuild() {  # $1 = folder holding the .xcworkspace / .xcodeproj
   local dir=$1 c s
   c=$(find "$dir" -maxdepth 2 -name '*.xcworkspace' -not -path '*/Pods/*' -not -path '*.xcodeproj/*' | head -1)
@@ -27,7 +29,7 @@ print(base if base in sc else sc[0])" "$c")}
   echo "Scheme: $s"
   q xcodebuild "$@" -scheme "$s" -configuration "${IOS_CONFIGURATION:-Release}" -sdk iphonesimulator \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
-    EXCLUDED_ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO ${BUILD_ARGV[@]+"${BUILD_ARGV[@]}"} build || fail
+    EXCLUDED_ARCHS=$OTHER_ARCH ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO ${BUILD_ARGV[@]+"${BUILD_ARGV[@]}"} build || fail
   OUT=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -path '*iphonesimulator/*.app' -not -name '*Tests*' | head -1)
 }
 
@@ -56,8 +58,8 @@ else build_args || exit 1; case "$FW" in
     OUT=$(find platforms/ios/build -maxdepth 2 -path '*iphonesimulator/*.app' -not -name '*Tests*' 2>/dev/null | head -1) ;;
   maui)
     TF=$(grep -ohE 'net[0-9.]+-ios' ./*.csproj | head -1)
-    q dotnet workload install maui-ios && q dotnet build -f "$TF" -c Debug -p:RuntimeIdentifier=iossimulator-arm64 ${BUILD_ARGV[@]+"${BUILD_ARGV[@]}"} || fail
-    OUT=$(find bin -path '*iossimulator-arm64*' -name '*.app' -maxdepth 6 | head -1) ;;
+    q dotnet workload install maui-ios && q dotnet build -f "$TF" -c Debug -p:RuntimeIdentifier=iossimulator-$SIM_ARCH ${BUILD_ARGV[@]+"${BUILD_ARGV[@]}"} || fail
+    OUT=$(find bin -path "*iossimulator-$SIM_ARCH*" -name '*.app' -maxdepth 6 | head -1) ;;
   kmp)
     xcbuild "$(dirname "$(find . -maxdepth 3 -name '*.xcodeproj' -not -path '*/Pods/*' | head -1)")" ;;
   native)

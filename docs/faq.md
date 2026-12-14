@@ -14,6 +14,8 @@ GitHub's runners are free for public repos, macOS included. Model usage was $0.1
 
 Each agent explores for 1 to 18 minutes. AnkiDroid's 10 Android agents took under 10 minutes from start to the last report. LocalSend's 20 devices took 69 minutes, builds included, because the Free plan runs 5 macOS jobs at a time.
 
+When GitHub is short of Apple Silicon Macs, the iOS jobs wait, and GitHub cancels them with "The job was not acquired by Runner of type hosted". Run on another hosted Mac with a repository variable, for both iOS jobs at once (the app is built for that Mac's CPU): `gh variable set MACOS_RUNNER --body macos-15-intel`. Remove it to go back to `macos-15`.
+
 ## Do I need a Mac?
 
 No. Everything runs on GitHub's runners: Linux for Android, macOS for iOS. You need the `gh` CLI and a Claude subscription or API key, and `./setup.sh` (`.\setup.ps1` on Windows) does the rest.

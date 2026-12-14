@@ -5,7 +5,15 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "ios": { "bundleIdentifier": "com.example.tinytodo", "supportsTablet": true },
-    "android": { "package": "com.example.tinytodo" }
+    "ios": {
+      "bundleIdentifier": "com.example.tinytodo",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.example.tinytodo"
+    },
+    "plugins": [
+      "expo-status-bar"
+    ]
   }
 }

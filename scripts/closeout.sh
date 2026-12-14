@@ -47,6 +47,12 @@ C=$(openssl pkey -in "$BF" -pubout -outform DER 2>/dev/null | pubfp)
 [ "$C" = "$A" ] || die "backup does not restore to the same key"
 ok "backup verified: $BF (same machine: for an offsite copy run bash scripts/key_backup.sh export)"
 
+# 3b. offsite copy of the key (encrypted with a passphrase you choose; asked once, only if none exists yet)
+if [ ! -e "$HOME/results-key-backup.p8" ] && [ "${SKIP_OFFSITE:-}" != 1 ]; then
+  echo "No offsite key backup yet: creating one now."
+  bash "$ROOT/scripts/key_backup.sh" export
+fi
+
 # 4. secrets: names only
 SECRETS=$(gh secret list -R "$REPO" 2>/dev/null | cut -f1) || die "cannot list secrets (fail closed)"
 has() { printf '%s\n' "$SECRETS" | grep -qx "$1"; }
@@ -54,11 +60,20 @@ has ARTIFACT_PASSPHRASE || die "ARTIFACT_PASSPHRASE is missing: run bash setup.s
 ok "ARTIFACT_PASSPHRASE exists"
 if has ANTHROPIC_API_KEY && [ "${ALLOW_API_KEY:-}" != 1 ]; then die "ANTHROPIC_API_KEY is set: runs could bill a paid API. Remove it yourself, or set ALLOW_API_KEY=1"; fi
 if ! has CLAUDE_CODE_OAUTH_TOKEN; then
-  [ -t 0 ] || die "CLAUDE_CODE_OAUTH_TOKEN is missing and there is no terminal to ask it"
-  echo
-  echo "THE ONE STEP: create your subscription token (run 'claude setup-token' wherever you can sign in),"
-  echo "then paste it here. It is hidden and goes straight into the GitHub secret."
-  read -rsp "Token: " TOKEN; echo
+  if [ -n "${CLAUDE_TOKEN_FILE:-}" ]; then
+    [ -f "$CLAUDE_TOKEN_FILE" ] || die "CLAUDE_TOKEN_FILE is not a file"
+    [ "$(stat -c %a "$CLAUDE_TOKEN_FILE" 2>/dev/null || stat -f %Lp "$CLAUDE_TOKEN_FILE")" = 600 ] || die "chmod 600 $CLAUDE_TOKEN_FILE first"
+    TOKEN=$(head -n1 "$CLAUDE_TOKEN_FILE")
+  else
+    echo
+    echo "THE ONE STEP: create your subscription token (run 'claude setup-token' wherever you can sign in),"
+    echo "then paste it here. It is hidden and goes straight into the GitHub secret."
+    echo "(If this terminal swallows hidden input: put the token in a file you create, chmod 600, and run: CLAUDE_TOKEN_FILE=<file> bash scripts/closeout.sh)"
+    printf 'Token: ' >&2
+    if [ "${MAT_PROMPT_STDIN:-}" != 1 ] && { : </dev/tty; } 2>/dev/null; then IFS= read -rs TOKEN </dev/tty || true; else IFS= read -rs TOKEN || true; fi
+    printf '\n' >&2
+    echo "  received ${#TOKEN} characters" >&2
+  fi
   TOKEN=$(printf '%s' "$TOKEN" | tr -d '[:space:]')   # a pasted trailing space or newline must not end up in the secret
   case "$TOKEN" in sk-ant-oat*) ;; *) unset TOKEN; die "that does not look like a setup-token (sk-ant-oat...)" ;; esac
   [ "${#TOKEN}" -ge 40 ] || { unset TOKEN; die "token too short"; }

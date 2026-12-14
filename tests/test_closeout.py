@@ -1,0 +1,115 @@
+"""Offline tests for scripts/closeout.sh: gh is a stub, HOME is a temp folder, keys are throwaway."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(ROOT, "scripts", "closeout.sh")
+REPO = "me/fork"
+GH = r"""#!/usr/bin/env bash
+echo "gh $*" >> "$STUB_DIR/calls.log"
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "repo view") echo "$GH_REPO" ;;
+  "secret list") printf '%s' "${GH_SECRETS:-}" | tr ',' '\n' | sed 's/$/\t2026-01-01/' ;;
+  "secret set") cat > "$STUB_DIR/secret.$3"; GH_SECRETS="$GH_SECRETS,$3"; echo "$3" >> "$STUB_DIR/sets.log" ;;
+  "workflow run") echo "dispatch $*" >> "$STUB_DIR/dispatch.log" ;;
+  "run list") echo 4242 ;;
+  "run watch") exit 0 ;;
+  "run view") echo "  success	android (malik)"; echo "  success	ios (clara)" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+"""
+COLLECT = """#!/usr/bin/env bash
+for p in a b; do mkdir -p "runs/$1/$p/results"; echo '{}' > "runs/$1/$p/results/agent-output.json"; done
+"""
+
+
+def slurp(p):
+    with open(p) as f:
+        return f.read()
+
+
+def sh(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+class Closeout(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.home = os.path.join(self.t, "home"); self.stub = os.path.join(self.t, "stub")
+        self.repo = os.path.join(self.t, "repo"); bare = os.path.join(self.t, "bare.git")
+        for d in (self.home, self.stub, self.repo, os.path.join(self.home, ".mobile-agent-testers")):
+            os.makedirs(d, exist_ok=True)
+        self.priv = os.path.join(self.home, ".mobile-agent-testers", "me_fork.pem")
+        sh(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", self.priv])
+        pub = sh(["openssl", "pkey", "-in", self.priv, "-pubout"]).stdout
+        with open(os.path.join(self.repo, "results_public.pem"), "w") as f:
+            f.write(pub)
+        os.makedirs(os.path.join(self.repo, "scripts"))
+        shutil.copy(SCRIPT, os.path.join(self.repo, "scripts", "closeout.sh"))
+        with open(os.path.join(self.repo, "scripts", "collect.sh"), "w") as f:
+            f.write(COLLECT)
+        with open(os.path.join(self.stub, "gh"), "w") as f:
+            f.write(GH)
+        os.chmod(os.path.join(self.stub, "gh"), 0o755)
+        g = lambda *a: sh(["git", "-C", self.repo, "-c", "user.email=t@t", "-c", "user.name=t"] + list(a))
+        sh(["git", "init", "-q", "--bare", bare]); g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "x")
+        g("remote", "add", "origin", bare); g("push", "-q", "-u", "origin", "main")
+        self.g = g
+
+    def run_script(self, *args, secrets="ARTIFACT_PASSPHRASE,CLAUDE_CODE_OAUTH_TOKEN", stdin=subprocess.DEVNULL):
+        env = dict(os.environ, HOME=self.home, STUB_DIR=self.stub, GH_REPO=REPO, GH_SECRETS=secrets,
+                   PATH=self.stub + ":" + os.environ["PATH"])
+        return subprocess.run(["bash", "scripts/closeout.sh", *args], cwd=self.repo, env=env,
+                              capture_output=True, text=True, stdin=stdin)
+
+    def test_check_ok_backs_up_and_leaks_nothing(self):
+        before = slurp(self.priv)
+        r = self.run_script("--check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(slurp(self.priv), before)
+        bk = os.path.join(self.home, ".mobile-agent-testers", "backup")
+        self.assertEqual(len(os.listdir(bk)), 1)
+        self.assertNotIn("PRIVATE KEY", r.stdout + r.stderr)
+        self.assertEqual(self.run_script("--check").returncode, 0)  # idempotent, still one backup
+        self.assertEqual(len(os.listdir(bk)), 1)
+
+    def test_key_mismatch_stops(self):
+        sh(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", self.priv])
+        r = self.run_script("--check")
+        self.assertNotEqual(r.returncode, 0); self.assertIn("does not match", r.stderr)
+
+    def test_missing_key_creates_nothing(self):
+        os.remove(self.priv)
+        r = self.run_script("--check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(self.priv))
+
+    def test_paid_api_key_refused(self):
+        r = self.run_script("--check", secrets="ARTIFACT_PASSPHRASE,CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY")
+        self.assertNotEqual(r.returncode, 0); self.assertIn("paid API", r.stderr)
+
+    def test_missing_token_without_terminal_sets_nothing(self):
+        r = self.run_script("--check", secrets="ARTIFACT_PASSPHRASE")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.stub, "sets.log")))
+
+    def test_dirty_clone_refused(self):
+        with open(os.path.join(self.repo, "results_public.pem"), "a") as f:
+            f.write("\n")
+        self.assertNotEqual(self.run_script("--check").returncode, 0)
+
+    def test_full_run_dispatches_and_verifies(self):
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = slurp(os.path.join(self.stub, "dispatch.log"))
+        self.assertIn("android_personas=malik", d); self.assertIn("ios_personas=clara", d)
+        self.assertIn("RESULT: Android and iOS agents produced decrypted results", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

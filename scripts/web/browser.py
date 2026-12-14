@@ -234,14 +234,12 @@ class Browser:
         p = self.page
         w, h = p.viewport_size["width"], p.viewport_size["height"]
         dy = round(h * 0.6) * (-1 if a and a[0] == "up" else 1)
-        if self.engine == "chromium":  # a real touch scroll from the middle of the screen
-            x, y = self.to_input(w // 2, h // 2)
-            cdp = self.context.new_cdp_session(p)
-            cdp.send(
-                "Input.synthesizeScrollGesture",
-                {"x": x, "y": y, "yDistance": -dy, "gestureSourceType": "touch", "speed": 1200},
-            )
-            cdp.detach()
+        if self.engine == "chromium":
+            # A real finger across the middle of the screen, as cmd_swipe does. Not
+            # Input.synthesizeScrollGesture with a touch source: Chromium 145 (Playwright 1.58)
+            # accepts it and scrolls nothing, so the page stayed at 0 px.
+            x, y1, y2 = w // 2, h // 2 + dy / 2, h // 2 - dy / 2
+            self.touch([(x, y1 + (y2 - y1) * i / 12) for i in range(13)])
         elif p.evaluate(PAN_JS, [w // 2, h // 2, 0, dy]) == "blocked":  # WebKit: no touch scroll in Playwright
             self.settle()
             return {

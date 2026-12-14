@@ -17,8 +17,8 @@ jobs:
           - { python: "3.13", os: ubuntu-latest }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with: { python-version: "${{ matrix.python }}" }
       - name: Unit tests (accessibility check, persona matrix, personas, summary, encrypted results)
         run: python3 -m unittest discover -s tests -v
@@ -34,8 +34,23 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with: { python-version: "3.13" }
       - name: setup.ps1 sandbox tests
         run: python -m unittest tests.test_setup_ps1 -v
+  # The web tools on real browsers (Chromium for Android personas, WebKit for iPhones), on a local
+  # test page: the version the web job of agent-testers.yml installs. No secret, no model.
+  browsers:
+    runs-on: ubuntu-24.04   # as the web job: Playwright 1.58 has no Chromium for ubuntu-latest (26.04)
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with: { python-version: "3.13" }
+      - name: Playwright and its browsers
+        run: |
+          python3 -m pip install -q playwright==1.58.0 pillow
+          python3 -m playwright install --with-deps chromium webkit
+      - name: Real-browser tests
+        env: { WEB_BROWSER_TEST: "1" }
+        run: python3 -m unittest tests.test_web -v

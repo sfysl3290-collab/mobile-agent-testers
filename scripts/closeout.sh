@@ -41,7 +41,7 @@ ok "private key matches the published public key (fingerprint $A); OAEP round tr
 # 3. backup (copy only: the original is never touched) and restore check
 BK="$KEYDIR/backup"; mkdir -p "$BK"; chmod 700 "$BK"
 BF="$BK/$(basename "$PRIV").$A"
-[ -e "$BF" ] || { cp -n "$PRIV" "$BF"; chmod 600 "$BF"; }
+[ -e "$BF" ] || { cp "$PRIV" "$BF.partial.$$" && chmod 600 "$BF.partial.$$" && mv -n "$BF.partial.$$" "$BF"; rm -f "$BF.partial.$$"; }
 cmp -s "$PRIV" "$BF" || die "backup $BF differs from the key: left alone, investigate"
 C=$(openssl pkey -in "$BF" -pubout -outform DER 2>/dev/null | pubfp)
 [ "$C" = "$A" ] || die "backup does not restore to the same key"
@@ -59,6 +59,7 @@ if ! has CLAUDE_CODE_OAUTH_TOKEN; then
   echo "THE ONE STEP: create your subscription token (run 'claude setup-token' wherever you can sign in),"
   echo "then paste it here. It is hidden and goes straight into the GitHub secret."
   read -rsp "Token: " TOKEN; echo
+  TOKEN=$(printf '%s' "$TOKEN" | tr -d '[:space:]')   # a pasted trailing space or newline must not end up in the secret
   case "$TOKEN" in sk-ant-oat*) ;; *) unset TOKEN; die "that does not look like a setup-token (sk-ant-oat...)" ;; esac
   [ "${#TOKEN}" -ge 40 ] || { unset TOKEN; die "token too short"; }
   printf '%s' "$TOKEN" | gh secret set CLAUDE_CODE_OAUTH_TOKEN -R "$REPO" >/dev/null; unset TOKEN
@@ -85,4 +86,6 @@ echo "Jobs:"; gh run view "$RUN" -R "$REPO" --json jobs -q '.jobs[]|"  \(.conclu
 bash scripts/collect.sh "$RUN"
 N=0; for f in runs/"$RUN"/*/results/agent-output.json; do [ -f "$f" ] && N=$((N+1)); done
 echo "Agent outputs found: $N (a model ran for each; 0 means no agent ran)"
-[ "$N" -ge 2 ] && echo "RESULT: Android and iOS agents produced decrypted results in runs/$RUN" || echo "RESULT: NOT complete: see the jobs above and runs/$RUN"
+CONC=$(gh run view "$RUN" -R "$REPO" --json conclusion -q .conclusion)
+if [ "$N" -ge 2 ] && [ "$CONC" = success ]; then echo "RESULT: Android and iOS agents produced decrypted results in runs/$RUN (run conclusion: success)"
+else echo "RESULT: NOT complete (run conclusion: ${CONC:-unknown}, agent outputs: $N): see the jobs above and runs/$RUN"; exit 1; fi

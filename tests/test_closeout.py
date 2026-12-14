@@ -1,5 +1,6 @@
 """Offline tests for scripts/closeout.sh: gh is a stub, HOME is a temp folder, keys are throwaway."""
 import os
+import pty
 import shutil
 import subprocess
 import tempfile
@@ -13,12 +14,12 @@ echo "gh $*" >> "$STUB_DIR/calls.log"
 case "$1 $2" in
   "auth status") exit 0 ;;
   "repo view") echo "$GH_REPO" ;;
-  "secret list") printf '%s' "${GH_SECRETS:-}" | tr ',' '\n' | sed 's/$/\t2026-01-01/' ;;
+  "secret list") { printf '%s\n' "${GH_SECRETS:-}" | tr ',' '\n'; cat "$STUB_DIR/sets.log" 2>/dev/null; } | sed 's/$/\t2026-01-01/' ;;
   "secret set") cat > "$STUB_DIR/secret.$3"; GH_SECRETS="$GH_SECRETS,$3"; echo "$3" >> "$STUB_DIR/sets.log" ;;
   "workflow run") echo "dispatch $*" >> "$STUB_DIR/dispatch.log" ;;
   "run list") echo 4242 ;;
   "run watch") exit 0 ;;
-  "run view") echo "  success	android (malik)"; echo "  success	ios (clara)" ;;
+  "run view") case "$*" in *conclusion*) echo "${RUN_CONCLUSION:-success}" ;; *) echo "  success	android (malik)"; echo "  success	ios (clara)" ;; esac ;;
   *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 """
@@ -61,9 +62,9 @@ class Closeout(unittest.TestCase):
         g("remote", "add", "origin", bare); g("push", "-q", "-u", "origin", "main")
         self.g = g
 
-    def run_script(self, *args, secrets="ARTIFACT_PASSPHRASE,CLAUDE_CODE_OAUTH_TOKEN", stdin=subprocess.DEVNULL):
+    def run_script(self, *args, secrets="ARTIFACT_PASSPHRASE,CLAUDE_CODE_OAUTH_TOKEN", stdin=subprocess.DEVNULL, **extra):
         env = dict(os.environ, HOME=self.home, STUB_DIR=self.stub, GH_REPO=REPO, GH_SECRETS=secrets,
-                   PATH=self.stub + ":" + os.environ["PATH"])
+                   PATH=self.stub + ":" + os.environ["PATH"], **extra)
         return subprocess.run(["bash", "scripts/closeout.sh", *args], cwd=self.repo, env=env,
                               capture_output=True, text=True, stdin=stdin)
 
@@ -102,6 +103,38 @@ class Closeout(unittest.TestCase):
         with open(os.path.join(self.repo, "results_public.pem"), "a") as f:
             f.write("\n")
         self.assertNotEqual(self.run_script("--check").returncode, 0)
+
+    def ask_token(self, token):
+        """Run --check with a real pseudo-terminal, typing the token at the hidden prompt."""
+        master, slave = pty.openpty()
+        env = dict(os.environ, HOME=self.home, STUB_DIR=self.stub, GH_REPO=REPO, GH_SECRETS="ARTIFACT_PASSPHRASE",
+                   PATH=self.stub + ":" + os.environ["PATH"])
+        p = subprocess.Popen(["bash", "scripts/closeout.sh", "--check"], cwd=self.repo, env=env, stdin=slave,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        os.close(slave)
+        import time
+        time.sleep(1.5)
+        os.write(master, (token + "\n").encode())
+        out, err = p.communicate(timeout=30)
+        os.close(master)
+        return p.returncode, out + err
+
+    def test_token_prompt_stores_trimmed_and_never_echoes(self):
+        tok = "sk-ant-oat01-" + "Z" * 40
+        rc, out = self.ask_token("  " + tok + "  ")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(slurp(os.path.join(self.stub, "secret.CLAUDE_CODE_OAUTH_TOKEN")), tok)
+        self.assertNotIn(tok, out)
+
+    def test_bad_token_is_not_stored(self):
+        rc, out = self.ask_token("sk-ant-api03-" + "Y" * 40)
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.stub, "sets.log")))
+
+    def test_incomplete_run_exits_nonzero(self):
+        r = self.run_script(RUN_CONCLUSION="failure")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("NOT complete", r.stdout)
 
     def test_full_run_dispatches_and_verifies(self):
         r = self.run_script()

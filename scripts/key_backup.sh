@@ -3,13 +3,14 @@
 # machine (a Codespace can be deleted, and then the key is gone for good).
 #   bash scripts/key_backup.sh export   writes ~/results-key-backup.p8 (encrypted), verifies it
 #   bash scripts/key_backup.sh verify [file]   checks a backup restores to the published key
+#   bash scripts/key_backup.sh restore [file]   recreates the key file ONLY if it is missing (never overwrites)
 # The original key is only read. The backup is encrypted (PKCS#8, AES-256), is never inside the
 # repo, and the passphrase is asked hidden: it is not stored anywhere, keep it in a password manager.
 set -euo pipefail
 umask 077
 case $- in *x*) echo "ERROR: refusing to run with xtrace" >&2; exit 1 ;; esac
 die() { echo "ERROR: $*" >&2; exit 1; }
-CMD=${1:-}; case "$CMD" in export|verify) ;; *) die "usage: bash scripts/key_backup.sh export|verify [file]" ;; esac
+CMD=${1:-}; case "$CMD" in export|verify|restore) ;; *) die "usage: bash scripts/key_backup.sh export|verify|restore [file]" ;; esac
 command -v openssl >/dev/null || die "openssl is not installed"
 ROOT=$(git rev-parse --show-toplevel); [ -f "$ROOT/results_public.pem" ] || die "run it inside the repository clone"
 REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
@@ -25,12 +26,22 @@ if [ "$CMD" = export ]; then
   read -rsp "New backup passphrase (min 12 chars): " P1; echo; read -rsp "Repeat it: " P2; echo
   [ "$P1" = "$P2" ] && [ "${#P1}" -ge 12 ] || { unset P1 P2; die "passphrases differ or are too short"; }
   export BK_PASS="$P1"; unset P1 P2
-  openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 600000 -in "$PRIV" -out "$OUT" -passout env:BK_PASS
-  chmod 600 "$OUT"
-  [ "$(openssl pkey -in "$OUT" -passin env:BK_PASS -pubout -outform DER 2>/dev/null | pubfp)" = "$PUB" ] || { unset BK_PASS; die "the backup does not restore to the same key: do not use it"; }
-  unset BK_PASS
+  TMP="$OUT.partial.$$"; trap 'rm -f "$TMP"' EXIT   # written aside, moved into place only once verified
+  openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 600000 -in "$PRIV" -out "$TMP" -passout env:BK_PASS
+  [ "$(openssl pkey -in "$TMP" -passin env:BK_PASS -pubout -outform DER 2>/dev/null | pubfp)" = "$PUB" ] || { unset BK_PASS; die "the backup does not restore to the same key: nothing was kept"; }
+  unset BK_PASS; chmod 600 "$TMP"; mv -n "$TMP" "$OUT"; [ ! -e "$TMP" ] || die "could not place the backup at $OUT"
   echo "Backup written and verified: $OUT (fingerprint $PUB)"
   echo "Now download it OUT of the Codespace: Explorer > right-click the file > Download, and keep it with the passphrase in your password manager."
+elif [ "$CMD" = restore ]; then
+  F=${2:-$HOME/results-key-backup.p8}; [ -f "$F" ] || die "no file at $F"
+  [ ! -e "$PRIV" ] || die "$PRIV already exists: not touching it"
+  mkdir -p "$(dirname "$PRIV")"; TMP="$PRIV.partial.$$"; trap 'rm -f "$TMP"' EXIT
+  read -rsp "Backup passphrase: " BK_PASS; echo; export BK_PASS
+  openssl pkey -in "$F" -passin env:BK_PASS -out "$TMP" 2>/dev/null || { unset BK_PASS; die "wrong passphrase or damaged backup"; }
+  unset BK_PASS
+  [ "$(openssl pkey -in "$TMP" -pubout -outform DER 2>/dev/null | pubfp)" = "$PUB" ] || die "this backup is not the key of results_public.pem: nothing was restored"
+  chmod 600 "$TMP"; mv -n "$TMP" "$PRIV"; [ ! -e "$TMP" ] || die "could not place the key"
+  echo "Restored $PRIV (matches the published key $PUB)"
 else
   F=${2:-$HOME/results-key-backup.p8}; [ -f "$F" ] || die "no file at $F"
   read -rsp "Backup passphrase: " BK_PASS; echo; export BK_PASS

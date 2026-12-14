@@ -111,8 +111,22 @@ echo "Jobs:"; gh run view "$RUN" -R "$REPO" --json jobs -q '.jobs[]|"  \(.conclu
 
 # 6. collect, decrypt, verify that the agents really ran
 bash scripts/collect.sh "$RUN"
-N=0; for f in runs/"$RUN"/*/results/agent-output.json; do [ -f "$f" ] && N=$((N+1)); done
-echo "Agent outputs found: $N (a model ran for each; 0 means no agent ran)"
+# An agent counts only if its output is a finished model result: is_error false and at least one turn.
+# (The workflow keeps the job green when the agent fails, so the file alone proves nothing.)
+N=0; BAD=0
+for f in runs/"$RUN"/*/results/agent-output.json; do
+  [ -f "$f" ] || continue
+  if python3 -I - "$f" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(d, dict) and d.get("is_error") is False and int(d.get("num_turns") or 0) >= 1 else 1)
+PY
+  then N=$((N+1)); else BAD=$((BAD+1)); echo "  agent did not finish with a model result: $f"; fi
+done
+echo "Agent outputs with a real model result: $N (failed or empty: $BAD)"
 CONC=$(gh run view "$RUN" -R "$REPO" --json conclusion -q .conclusion)
 if [ "$N" -ge 2 ] && [ "$CONC" = success ]; then echo "RESULT: Android and iOS agents produced decrypted results in runs/$RUN (run conclusion: success)"
 else echo "RESULT: NOT complete (run conclusion: ${CONC:-unknown}, agent outputs: $N): see the jobs above and runs/$RUN"; exit 1; fi

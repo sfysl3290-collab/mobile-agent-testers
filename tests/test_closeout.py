@@ -26,7 +26,10 @@ case "$1 $2" in
 esac
 """
 COLLECT = """#!/usr/bin/env bash
-for p in a b; do mkdir -p "runs/$1/$p/results"; echo '{}' > "runs/$1/$p/results/agent-output.json"; done
+for p in a b; do mkdir -p "runs/$1/$p/results"
+  if [ -n "$STUB_AGENT_FAIL" ]; then echo '{"type":"result","is_error":true,"num_turns":0,"result":"auth"}' > "runs/$1/$p/results/agent-output.json"
+  else echo '{"type":"result","subtype":"success","is_error":false,"num_turns":7,"result":"ok"}' > "runs/$1/$p/results/agent-output.json"; fi
+done
 """
 
 
@@ -181,6 +184,14 @@ class Closeout(unittest.TestCase):
         r = self.run_script(RUN_CONCLUSION="failure")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("NOT complete", r.stdout)
+
+    def test_green_run_with_failed_agents_is_not_success(self):
+        # the workflow stays green when the agent fails (no credential): the output file alone must not count
+        r = self.run_script(STUB_AGENT_FAIL="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("NOT complete", r.stdout)
+        self.assertIn("agent did not finish with a model result", r.stdout)
+        self.assertNotIn("RESULT: Android and iOS agents produced", r.stdout)
 
     def test_full_run_dispatches_and_verifies(self):
         r = self.run_script()

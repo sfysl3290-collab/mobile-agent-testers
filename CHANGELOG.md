@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- scripts/closeout.sh: an agent counts only if its `agent-output.json` is a finished model result (`is_error` false, at least one turn). The workflow keeps the job green when the agent fails (for example no Claude token), so a green run no longer reads as success.
+
 - **`scripts/token_editor.sh`**: paste the Claude token in your editor when the terminal does not accept a paste; it is stored only if the secret is missing, and the private temp file is always deleted.
 - **`scripts/closeout_editor.sh`**: for terminals that swallow hidden input. The backup passphrase is typed in your editor into a private temp file (mode 600, outside the repo), the key backup is made and verified, the file is deleted (also on failure or a signal) and only then `closeout.sh` runs the agents.
 - **Closeout scripts**: `scripts/closeout.sh` checks the clone, key, backup and secret names, asks for the Claude token only if missing, runs a real Android + iOS agent and verifies the decrypted results; `scripts/key_backup.sh` makes and restores a passphrase-encrypted offsite copy of the results key. See [docs/closeout.md](docs/closeout.md).

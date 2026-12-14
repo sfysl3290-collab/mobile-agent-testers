@@ -64,7 +64,7 @@ class Closeout(unittest.TestCase):
 
     def run_script(self, *args, secrets="ARTIFACT_PASSPHRASE,CLAUDE_CODE_OAUTH_TOKEN", stdin=subprocess.DEVNULL, **extra):
         env = dict(os.environ, HOME=self.home, STUB_DIR=self.stub, GH_REPO=REPO, GH_SECRETS=secrets,
-                   PATH=self.stub + ":" + os.environ["PATH"], **extra)
+                   PATH=self.stub + ":" + os.environ["PATH"], MAT_PROMPT_STDIN="1", SKIP_OFFSITE="1", **extra)
         return subprocess.run(["bash", "scripts/closeout.sh", *args], cwd=self.repo, env=env,
                               capture_output=True, text=True, stdin=stdin)
 
@@ -108,7 +108,7 @@ class Closeout(unittest.TestCase):
         """Run --check with a real pseudo-terminal, typing the token at the hidden prompt."""
         master, slave = pty.openpty()
         env = dict(os.environ, HOME=self.home, STUB_DIR=self.stub, GH_REPO=REPO, GH_SECRETS="ARTIFACT_PASSPHRASE",
-                   PATH=self.stub + ":" + os.environ["PATH"])
+                   PATH=self.stub + ":" + os.environ["PATH"], MAT_PROMPT_STDIN="1", SKIP_OFFSITE="1")
         p = subprocess.Popen(["bash", "scripts/closeout.sh", "--check"], cwd=self.repo, env=env, stdin=slave,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         os.close(slave)
@@ -125,6 +125,37 @@ class Closeout(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(slurp(os.path.join(self.stub, "secret.CLAUDE_CODE_OAUTH_TOKEN")), tok)
         self.assertNotIn(tok, out)
+
+    def test_token_file_mode(self):
+        tok = "sk-ant-oat01-" + "Q" * 40
+        tf = os.path.join(self.t, "tf")
+        with open(tf, "w") as f:
+            f.write(tok + "\n")
+        os.chmod(tf, 0o644)
+        self.assertNotEqual(self.run_script("--check", secrets="ARTIFACT_PASSPHRASE", CLAUDE_TOKEN_FILE=tf).returncode, 0)
+        os.chmod(tf, 0o600)
+        r = self.run_script("--check", secrets="ARTIFACT_PASSPHRASE", CLAUDE_TOKEN_FILE=tf)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(slurp(os.path.join(self.stub, "secret.CLAUDE_CODE_OAUTH_TOKEN")), tok)
+        self.assertNotIn(tok, r.stdout + r.stderr)
+
+    def test_creates_offsite_backup_once_via_key_backup(self):
+        shutil.copy(os.path.join(ROOT, "scripts", "key_backup.sh"), os.path.join(self.repo, "scripts"))
+        self.g("add", "-A"); self.g("commit", "-qm", "kb"); self.g("push", "-q")
+        PASS = "correct horse battery"
+        env = dict(os.environ, HOME=self.home, STUB_DIR=self.stub, GH_REPO=REPO,
+                   GH_SECRETS="ARTIFACT_PASSPHRASE,CLAUDE_CODE_OAUTH_TOKEN", PATH=self.stub + ":" + os.environ["PATH"],
+                   MAT_PROMPT_STDIN="1")
+        r = subprocess.run(["bash", "scripts/closeout.sh", "--check"], cwd=self.repo, env=env, input=f"{PASS}\n{PASS}\n",
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.home, "results-key-backup.p8")))
+        self.assertNotIn(PASS, r.stdout + r.stderr)
+        # second run: a backup exists, nothing is asked
+        r = subprocess.run(["bash", "scripts/closeout.sh", "--check"], cwd=self.repo, env=env, input="",
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("No offsite key backup yet", r.stdout)
 
     def test_bad_token_is_not_stored(self):
         rc, out = self.ask_token("sk-ant-api03-" + "Y" * 40)

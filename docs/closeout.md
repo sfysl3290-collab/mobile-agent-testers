@@ -6,8 +6,12 @@ run on **your** machine (a Codespace works) and never print, upload, replace or 
 ## One command
 
 ```bash
-git pull --ff-only && bash scripts/key_backup.sh export && bash scripts/closeout.sh
+git pull --ff-only && bash scripts/closeout.sh
 ```
+
+`closeout.sh` creates the encrypted offsite key backup itself the first time (it asks the backup passphrase once, hidden, twice to confirm) and asks for the Claude token only if the secret is missing.
+
+**If the terminal swallows hidden input.** Both prompts read from the terminal itself (`/dev/tty`) and print how many characters arrived (never which). If that still fails, put the value in a file you create in your editor (outside the repository), `chmod 600` it, and pass it: `BK_PASS_FILE=<file> bash scripts/closeout.sh` for the backup passphrase and `CLAUDE_TOKEN_FILE=<file>` for the token. Both refuse a file that is not mode 600. Delete those files afterwards.
 
 `scripts/closeout.sh` (`--check` stops before any run):
 

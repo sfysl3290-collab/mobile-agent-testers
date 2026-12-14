@@ -42,7 +42,7 @@ jobs:
   # The web tools on real browsers (Chromium for Android personas, WebKit for iPhones), on a local
   # test page: the version the web job of agent-testers.yml installs. No secret, no model.
   browsers:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # as the web job: Playwright 1.58 has no Chromium for ubuntu-latest (26.04)
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0

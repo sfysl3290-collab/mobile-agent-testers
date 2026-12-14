@@ -39,8 +39,8 @@ newpass() {
   if [ -n "${BK_PASS_FILE:-}" ]; then
     passfile; [ "${#BK_PASS}" -ge 12 ] || die "the passphrase in $BK_PASS_FILE has ${#BK_PASS} characters: 12 are needed"; return
   fi
-  local t P1 P2
-  for t in 1 2 3; do
+  local P1 P2
+  for _ in 1 2 3; do
     ask "New backup passphrase (at least 12 characters): " P1
     echo "  received ${#P1} characters" >&2
     [ "${#P1}" -ge 12 ] || { echo "  too short, try again" >&2; continue; }

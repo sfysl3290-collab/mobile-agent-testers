@@ -14,7 +14,9 @@ echo "gh $*" >> "$STUB_DIR/calls.log"
 case "$1 $2" in
   "auth status") exit 0 ;;
   "repo view") echo "$GH_REPO" ;;
-  "secret list") { printf '%s\n' "${GH_SECRETS:-}" | tr ',' '\n'; cat "$STUB_DIR/sets.log" 2>/dev/null; } | sed 's/$/\t2026-01-01/' ;;
+  "secret list") if [ -n "${GH_STUB_BAD_ENV:-}" ] && [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+    if [ -n "${GH_STUB_NO_LOGIN:-}" ]; then echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 1; fi
+    { printf '%s\n' "${GH_SECRETS:-}" | tr ',' '\n'; cat "$STUB_DIR/sets.log" 2>/dev/null; } | sed 's/$/\t2026-01-01/' ;;
   "secret set") cat > "$STUB_DIR/secret.$3"; GH_SECRETS="$GH_SECRETS,$3"; echo "$3" >> "$STUB_DIR/sets.log" ;;
   "workflow run") echo "dispatch $*" >> "$STUB_DIR/dispatch.log" ;;
   "run list") echo 4242 ;;
@@ -160,6 +162,19 @@ class Closeout(unittest.TestCase):
     def test_bad_token_is_not_stored(self):
         rc, out = self.ask_token("sk-ant-api03-" + "Y" * 40)
         self.assertNotEqual(rc, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.stub, "sets.log")))
+
+    def test_limited_environment_token_falls_back_to_the_stored_login(self):
+        r = self.run_script("--check", GITHUB_TOKEN="ghu_limitedcodespacetoken", GH_STUB_BAD_ENV="1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("using the stored gh login", r.stdout)
+        self.assertNotIn("ghu_limitedcodespacetoken", r.stdout + r.stderr)
+
+    def test_no_working_login_fails_closed_with_the_gh_message_and_sets_nothing(self):
+        r = self.run_script("--check", GITHUB_TOKEN="ghu_x", GH_STUB_BAD_ENV="1", GH_STUB_NO_LOGIN="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot list secrets", r.stderr)
+        self.assertIn("gh auth login", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.stub, "sets.log")))
 
     def test_incomplete_run_exits_nonzero(self):

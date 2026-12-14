@@ -54,6 +54,18 @@ if [ ! -e "$HOME/results-key-backup.p8" ] && [ "${SKIP_OFFSITE:-}" != 1 ]; then
 fi
 
 # 4. secrets: names only
+# In a Codespace, GITHUB_TOKEN is a limited token that cannot read repository secrets. Probe, and if only
+# that environment token is the problem, use the credentials stored by `gh auth login` instead.
+probe() { "$@" secret list -R "$REPO" >/dev/null 2>"$T/gh.err"; }
+if ! probe gh; then
+  if [ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ] && probe env -u GITHUB_TOKEN -u GH_TOKEN gh; then
+    echo "  note: the GITHUB_TOKEN/GH_TOKEN of this environment cannot list secrets; using the stored gh login instead"
+    unset GITHUB_TOKEN GH_TOKEN
+  else
+    die "cannot list secrets (fail closed). gh said: $(head -c 300 "$T/gh.err" | tr '\n' ' ')
+       Fix (an account step, once): unset GITHUB_TOKEN GH_TOKEN; gh auth login -h github.com -s repo -s workflow; then run this command again."
+  fi
+fi
 SECRETS=$(gh secret list -R "$REPO" 2>/dev/null | cut -f1) || die "cannot list secrets (fail closed)"
 has() { printf '%s\n' "$SECRETS" | grep -qx "$1"; }
 has ARTIFACT_PASSPHRASE || die "ARTIFACT_PASSPHRASE is missing: run bash setup.sh first"

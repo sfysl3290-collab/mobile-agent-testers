@@ -53,7 +53,7 @@ UP=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null) || die 
   die "this clone has commits that are not pushed yet; the push at the end would publish them. Push or reset them first."
 
 # ---- 2. read everything we need BEFORE any write (fail closed) --------------------------------
-SECRETS=$(gh secret list -R "$REPO" -L 1000 --json name -q '.[].name' 2>&1) ||
+SECRETS=$(gh secret list -R "$REPO" --json name -q '.[].name' 2>&1) ||
   die "could not read the existing secrets of $REPO (${SECRETS%%$'\n'*}). Nothing was changed. Needs repo admin access: check 'gh auth status' and retry."
 has_secret() { printf '%s\n' "$SECRETS" | grep -qx "$1"; }
 

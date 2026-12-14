@@ -14,7 +14,7 @@ case "$*" in
   "repo view --json nameWithOwner -q .nameWithOwner") echo "someone/testers" ;;
   "repo view --json defaultBranchRef -q .defaultBranchRef.name") echo "main" ;;
   "repo view -R someone/testers --json visibility -q .visibility") echo "$FAKE_VISIBILITY" ;;
-  "secret list -R someone/testers -L 1000 --json name -q .[].name") echo "ARTIFACT_PASSPHRASE" ;;
+  "secret list -R someone/testers --json name -q .[].name") echo "ARTIFACT_PASSPHRASE" ;;
   "secret set "*" -R someone/testers") cat > "$FAKE_SECRETS/$3" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
@@ -123,6 +123,17 @@ class SetupPowerShell(unittest.TestCase):
         self.assertIn("Remove-Variable passphrase", self.script)
         self.assertIn("Remove-Variable plain", self.script)
         self.assertIn("ZeroFreeBSTR", self.script)
+
+
+class SecretListFlags(unittest.TestCase):
+    """`gh secret list` has no --limit/-L flag (it lists every secret): passing one makes
+    setup stop with "unknown shorthand flag: 'L'" before doing anything."""
+
+    def test_no_limit_flag_on_secret_list(self):
+        for name in ("setup.sh", "setup.ps1"):
+            for line in (ROOT / name).read_text(encoding="utf-8").splitlines():
+                if "secret list" in line:
+                    self.assertNotRegex(line, r"\s(-L|--limit)\b", f"{name}: {line.strip()}")
 
 
 if __name__ == "__main__":

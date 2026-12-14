@@ -80,6 +80,7 @@ if ($env:CONFIRM_REPO -ne $repo) {
 # ---- 4. the key pair: never replace, never orphan existing results -----------------------------
 New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
 icacls $keyDir /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" *> $null   # owner only
+if ($LASTEXITCODE -ne 0) { Fail "could not restrict $keyDir to your account (icacls failed): not creating a private key in a folder others may read" }
 $newKey = $false
 if (Test-Path $priv) {
   & $openssl pkey -in $priv -noout 2>$null
@@ -92,6 +93,7 @@ if (Test-Path $priv) {
   & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out $newTmp
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path $newTmp)) { Remove-Item $newTmp -ErrorAction SilentlyContinue; Fail "key generation failed" }
   icacls $newTmp /inheritance:r /grant:r "$($env:USERNAME):F" *> $null
+  if ($LASTEXITCODE -ne 0) { Remove-Item $newTmp -ErrorAction SilentlyContinue; Fail "could not restrict the new private key to your account (icacls failed): removed the temporary key, nothing was published" }
   if (Test-Path $priv) { Remove-Item $newTmp; Fail "$priv appeared meanwhile: not replacing it" }
   Move-Item $newTmp $priv
   $newKey = $true
@@ -144,7 +146,7 @@ else {
   for ($try = 1; $try -le 3 -and -not $plain; $try++) {
     $secure = Read-Host "Paste it (hidden)" -AsSecureString
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try { $candidate = ([Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)) -replace "\s", "" }
+    try { $candidate = ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)) -replace "\s", "" }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
     if (-not $candidate) { Write-Host "Nothing pasted, try again."; continue }
     if ($candidate -notmatch ("^" + [regex]::Escape($prefix) + "[0-9A-Za-z_-]{20,}$")) { Write-Host "That does not look like the expected credential ($prefix... letters, digits, - or _ only). Not saved."; continue }
@@ -167,7 +169,7 @@ else {
 # ---- 6. publish the public key: that one file, to the default branch, after a last confirmation
 if ((-not $committedSha) -or $committedSha -eq $TemplateKeySha) {
   git diff --cached --quiet; if ($LASTEXITCODE -ne 0) { Fail "files got staged meanwhile: aborting before the commit" }
-  $ans = Read-Host "Commit ONLY results_public.pem and push it to origin/$branch? Type 'yes'"
+  $ans = Read-Host "Commit ONLY results_public.pem and push it to origin/${branch}? Type 'yes'"
   if ($ans -ne "yes") { Fail "not committed. Your secrets are set; run this script again to publish the key." }
   [IO.File]::WriteAllText((Join-Path $root "results_public.pem"), $pubText)
   git add -- results_public.pem

@@ -45,7 +45,7 @@ BF="$BK/$(basename "$PRIV").$A"
 cmp -s "$PRIV" "$BF" || die "backup $BF differs from the key: left alone, investigate"
 C=$(openssl pkey -in "$BF" -pubout -outform DER 2>/dev/null | pubfp)
 [ "$C" = "$A" ] || die "backup does not restore to the same key"
-ok "backup verified: $BF (same machine: also copy it to a safe place outside this Codespace)"
+ok "backup verified: $BF (same machine: for an offsite copy run bash scripts/key_backup.sh export)"
 
 # 4. secrets: names only
 SECRETS=$(gh secret list -R "$REPO" 2>/dev/null | cut -f1) || die "cannot list secrets (fail closed)"

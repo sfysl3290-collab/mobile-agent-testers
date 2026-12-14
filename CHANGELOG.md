@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Closeout scripts**: `scripts/closeout.sh` checks the clone, key, backup and secret names, asks for the Claude token only if missing, runs a real Android + iOS agent and verifies the decrypted results; `scripts/key_backup.sh` makes and restores a passphrase-encrypted offsite copy of the results key. See [docs/closeout.md](docs/closeout.md).
 - **Supply chain**: every action is pinned to a commit SHA, on its Node 24 major (`download-artifact` v8 fails on a digest mismatch); `tests/test_workflow_pins.py` refuses an unpinned `uses:` and a workflow without top-level `permissions`. The Pages deploy job alone gets `pages: write` and `id-token: write`. Builds run on Node 22 (Node 20 is end of life).
 - **iOS on another Mac when Apple Silicon queues**: the iOS jobs run on the `MACOS_RUNNER` repository variable (default `macos-15`); `macos-15-intel` is another pool, and `scripts/build/ios.sh` builds the runner's own CPU slice: [docs/faq.md](docs/faq.md#how-long-does-a-run-take).
 - **Web: Chromium scrolls again**: Chromium 145 ignores `Input.synthesizeScrollGesture` from a touch source, so Android web personas could not scroll; scroll now uses real touch events. The real-browser tests run in CI (`browsers` job).

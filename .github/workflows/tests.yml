@@ -39,3 +39,18 @@ jobs:
         with: { python-version: "3.13" }
       - name: setup.ps1 sandbox tests
         run: python -m unittest tests.test_setup_ps1 -v
+  # The web tools on real browsers (Chromium for Android personas, WebKit for iPhones), on a local
+  # test page: the version the web job of agent-testers.yml installs. No secret, no model.
+  browsers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with: { python-version: "3.13" }
+      - name: Playwright and its browsers
+        run: |
+          python3 -m pip install -q playwright==1.58.0 pillow
+          python3 -m playwright install --with-deps chromium webkit
+      - name: Real-browser tests
+        env: { WEB_BROWSER_TEST: "1" }
+        run: python3 -m unittest tests.test_web -v

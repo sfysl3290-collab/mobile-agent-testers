@@ -11,6 +11,8 @@ git pull --ff-only && bash scripts/closeout.sh
 
 `closeout.sh` creates the encrypted offsite key backup itself the first time (it asks the backup passphrase once, hidden, twice to confirm) and asks for the Claude token only if the secret is missing.
 
+**Passphrase typed in your editor instead (one command).** `bash scripts/closeout_editor.sh` creates a private temp file `~/.bkpass.XXXXXX` (mode 600, outside the repository), opens it in your editor, makes and **verifies** the key backup (an existing backup is verified instead), deletes the temp file (also on failure, Ctrl+C, TERM or HUP; only that exact file, never another), and only then runs `closeout.sh`. The agents never start unless the backup verified. The passphrase is never printed or put on a command line. A `kill -9` cannot be caught: delete `~/.bkpass.*` by hand if that ever happens.
+
 **If the terminal swallows hidden input.** Both prompts read from the terminal itself (`/dev/tty`) and print how many characters arrived (never which). If that still fails, put the value in a file you create in your editor (outside the repository), `chmod 600` it, and pass it: `BK_PASS_FILE=<file> bash scripts/closeout.sh` for the backup passphrase and `CLAUDE_TOKEN_FILE=<file>` for the token. Both refuse a file that is not mode 600. Delete those files afterwards.
 
 `scripts/closeout.sh` (`--check` stops before any run):

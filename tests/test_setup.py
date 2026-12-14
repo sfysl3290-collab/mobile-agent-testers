@@ -12,18 +12,37 @@ FAKE_GH = """#!/usr/bin/env bash
 case "$*" in
   "auth status") exit 0 ;;
   "repo view --json nameWithOwner -q .nameWithOwner") echo "someone/testers" ;;
-  "repo view --json visibility -q .visibility") echo "$FAKE_VISIBILITY" ;;
-  "secret list --json name -q .[].name") echo "ARTIFACT_PASSPHRASE" ;;
-  "secret set "*) cat > "$FAKE_SECRETS/$3" ;;
+  "repo view --json defaultBranchRef -q .defaultBranchRef.name") echo "main" ;;
+  "repo view -R someone/testers --json visibility -q .visibility") echo "$FAKE_VISIBILITY" ;;
+  "secret list -R someone/testers -L 1000 --json name -q .[].name") echo "ARTIFACT_PASSPHRASE" ;;
+  "secret set "*" -R someone/testers") cat > "$FAKE_SECRETS/$3" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 """
-FAKE_GIT = "#!/usr/bin/env bash\nexit 0\n"   # public key already committed
+# a clean clone on main of someone/testers, no staged or unpushed work, and the public key
+# already committed (it is the one derived from the test's own private key)
+FAKE_GIT = """#!/usr/bin/env bash
+case "$*" in
+  "rev-parse --is-inside-work-tree") echo true ;;
+  "rev-parse --show-toplevel") pwd ;;
+  "config --get remote.origin.url") echo "https://github.com/someone/testers.git" ;;
+  "symbolic-ref --short HEAD") echo main ;;
+  "rev-parse --abbrev-ref --symbolic-full-name @{u}") echo origin/main ;;
+  "rev-list --count @{u}..HEAD") echo 0 ;;
+  "show HEAD:results_public.pem") openssl pkey -in "$HOME/.mobile-agent-testers/someone_testers.pem" -pubout ;;
+  *) exit 0 ;;   # diff --cached --quiet, cat-file -e ...
+esac
+"""
 # Anthropic answers 401 to a key containing "bad", 200 otherwise; logs its arguments
 FAKE_CURL = """#!/usr/bin/env bash
 echo "$*" >> "$FAKE_SECRETS/curl-args"
 if grep -q bad; then printf 401; else printf 200; fi
 """
+
+
+TOKEN = "sk-ant-oat01-" + "t" * 24
+KEY_GOOD = "sk-ant-api03-" + "g" * 24
+KEY_BAD = "sk-ant-api03-" + "bad" * 8
 
 
 class Setup(unittest.TestCase):
@@ -45,15 +64,16 @@ class Setup(unittest.TestCase):
             (bin_dir / name).chmod(0o755)
         shutil.copy(ROOT / "setup.sh", work / "setup.sh")
         env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(self.home),
-               "FAKE_SECRETS": str(secrets), "FAKE_VISIBILITY": visibility}
+               "FAKE_SECRETS": str(secrets), "FAKE_VISIBILITY": visibility,
+               "CONFIRM_REPO": "someone/testers"}
         proc = subprocess.run(["bash", "setup.sh"], cwd=work, input=answers, capture_output=True,
                               text=True, env=env)
         return proc, secrets
 
     def test_subscription_token_after_a_wrong_choice_and_an_empty_paste(self):
-        proc, secrets = self.run_setup("5\n1\n\n  sk-ant-oat01-abc \n")
+        proc, secrets = self.run_setup("5\n1\n\n  " + TOKEN + " \n")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual((secrets / "CLAUDE_CODE_OAUTH_TOKEN").read_text(), "sk-ant-oat01-abc")
+        self.assertEqual((secrets / "CLAUDE_CODE_OAUTH_TOKEN").read_text(), TOKEN)
         self.assertIn("Nothing pasted", proc.stdout)
         self.assertNotIn("Warning", proc.stdout)
         self.assertFalse((secrets / "curl-args").exists())   # tokens are not checked online
@@ -61,19 +81,19 @@ class Setup(unittest.TestCase):
         self.assertIn("gh run watch", proc.stdout)
 
     def test_api_key_refused_then_accepted_never_on_the_command_line(self):
-        proc, secrets = self.run_setup("2\nsk-ant-api03-bad\nsk-ant-api03-good\n")
+        proc, secrets = self.run_setup("2\n" + KEY_BAD + "\n" + KEY_GOOD + "\n")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual((secrets / "ANTHROPIC_API_KEY").read_text(), "sk-ant-api03-good")
+        self.assertEqual((secrets / "ANTHROPIC_API_KEY").read_text(), KEY_GOOD)
         self.assertIn("Anthropic refused this key (401)", proc.stdout)
         self.assertIn("Key checked with Anthropic", proc.stdout)
         self.assertNotIn("sk-ant", (secrets / "curl-args").read_text())
 
-    def test_warns_about_an_unexpected_prefix_and_a_private_repo(self):
-        proc, secrets = self.run_setup("1\nsomething-else\n", visibility="PRIVATE")
+    def test_rejects_an_unexpected_prefix_and_warns_about_a_private_repo(self):
+        proc, secrets = self.run_setup("1\nsomething-else\n" + TOKEN + "\n", visibility="PRIVATE")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("does not start with sk-ant-oat", proc.stdout)
+        self.assertIn("does not look like", proc.stdout)
         self.assertIn("someone/testers is private", proc.stdout)
-        self.assertEqual((secrets / "CLAUDE_CODE_OAUTH_TOKEN").read_text(), "something-else")
+        self.assertEqual((secrets / "CLAUDE_CODE_OAUTH_TOKEN").read_text(), TOKEN)   # the bad one was never saved
 
 
 class SetupPowerShell(unittest.TestCase):
@@ -94,7 +114,7 @@ class SetupPowerShell(unittest.TestCase):
                 re.search(r"(?:^|\s)(?:--body|-b)(?:\s|=|$)", line),
                 f"setup.ps1 passes a secret on gh's command line: {line}",
             )
-            match = re.search(r"\|\s*gh\s+secret\s+set\s+(ARTIFACT_PASSPHRASE|\$name)\s*$", line)
+            match = re.search(r"\|\s*gh\s+secret\s+set\s+(ARTIFACT_PASSPHRASE|\$name)(?:\s+-R\s+\$repo)?\s*$", line)
             self.assertIsNotNone(match, f"expected secret to be piped on stdin to gh secret set: {line}")
             targets.add(match.group(1))
         self.assertEqual(targets, {"ARTIFACT_PASSPHRASE", "$name"})

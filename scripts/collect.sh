@@ -3,10 +3,13 @@
 # Usage: bash scripts/collect.sh <run_id> [private_key.pem] [out_dir]
 # Default key: the one setup.sh created in ~/.mobile-agent-testers/
 set -euo pipefail
+umask 077   # decrypted reports are private to you
 export PYTHONUTF8=1   # Python on Windows writes cp1252 otherwise: titles in Arabic or Turkish would stop it
-RUN=$1
+RUN=${1:-}
+case "$RUN" in ''|*[!0-9]*) echo "ERROR: the run id must be a number (gh run list shows it), got '${RUN}'" >&2; exit 1 ;; esac
 REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 PRIV=${2:-$HOME/.mobile-agent-testers/${REPO//\//_}.pem}; OUT=${3:-runs/$1}
+[ -f "$PRIV" ] || { echo "ERROR: private key not found at $PRIV. Restore your backup (or pass its path as 2nd argument): results cannot be decrypted without it." >&2; exit 1; }
 # a clean start: what an earlier try left there makes gh refuse to extract ("file exists")
 rm -rf "$OUT/enc"; mkdir -p "$OUT/enc"
 # only the testers' results, one folder each (not the app, which is large, nor the build log)

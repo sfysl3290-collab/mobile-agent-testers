@@ -51,7 +51,7 @@ if ($up -ne "origin/$branch") { Fail "'$branch' must track 'origin/$branch' (it 
 if ((git rev-list --count "@{u}..HEAD") -ne "0") { Fail "this clone has commits that are not pushed yet; the push at the end would publish them. Push or reset them first." }
 
 # ---- 2. read everything before any write (fail closed) -----------------------------------------
-$listOut = gh secret list -R $repo -L 1000 --json name -q ".[].name" 2>&1
+$listOut = gh secret list -R $repo --json name -q ".[].name" 2>&1
 if ($LASTEXITCODE -ne 0) { Fail "could not read the existing secrets of $repo. Nothing was changed. Needs repo admin access: check 'gh auth status' and retry." }
 $secrets = @($listOut | ForEach-Object { "$_".Trim() })
 $keyDir = Join-Path $HOME ".mobile-agent-testers"

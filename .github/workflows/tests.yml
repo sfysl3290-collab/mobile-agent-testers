@@ -29,3 +29,13 @@ jobs:
         run: |
           for f in $(git ls-files '*.sh'); do bash -n "$f"; done
           shellcheck -S warning $(git ls-files '*.sh')
+  # setup.ps1 is written for Windows: run its tests on the real thing (Windows PowerShell 5.1 and
+  # PowerShell 7). Stub gh, temp home, local bare remote: no secret, no network, no model.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: setup.ps1 sandbox tests
+        run: python -m unittest tests.test_setup_ps1 -v
